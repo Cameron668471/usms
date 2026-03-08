@@ -1,0 +1,324 @@
+const { Client, GatewayIntentBits, SlashCommandBuilder, Routes, EmbedBuilder } = require('discord.js');
+const { REST } = require('@discordjs/rest');
+const fs = require('fs');
+
+const TOKEN = "YOUR_BOT_TOKEN"; // <-- Replace with your bot token
+const CLIENT_ID = "1480205539714793727";
+const GUILD_ID = "1458422318702268545";
+
+// Logs channel
+const LOG_CHANNEL = "1480206547144671412";
+
+// Channels
+const CHANNELS = {
+  bolos: "1466660973497811058",
+  warrants: "1480269715564794168",
+  cases: "1480270360581509160",
+  evidence: "1480270014228594688",
+  callsigns: "1466690758592692325",
+  shifts: "1466666818843443272",
+  promote: "1480271710434361354",
+  infraction: "1480271710434361354",
+  certification: "1480271710434361354",
+  training_request: "1466663965483602107",
+  deployment: "1466618843127484610"
+};
+
+const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+
+/* ---------------- DATABASE FILES ---------------- */
+const dbFiles = {
+  bolos:"bolos.json",
+  warrants:"warrants.json",
+  cases:"cases.json",
+  evidence:"evidence.json",
+  callsigns:"callsigns.json",
+  shifts:"shifts.json",
+  promote:"promotions.json",
+  infraction:"infractions.json",
+  certification:"certifications.json",
+  training_request:"training_requests.json",
+  training_results:"training_results.json",
+  callsign_request:"callsign_requests.json",
+  deployment:"deployments.json"
+};
+
+for(const file in dbFiles){
+  if(!fs.existsSync(dbFiles[file])){
+    fs.writeFileSync(dbFiles[file], JSON.stringify([], null, 2));
+  }
+}
+
+function readDB(file){ return JSON.parse(fs.readFileSync(file)); }
+function writeDB(file,data){ fs.writeFileSync(file, JSON.stringify(data, null, 2)); }
+
+/* ---------------- LOGGING FUNCTION ---------------- */
+async function sendLog(embed, system=null){
+  try{
+    // Logs channel
+    const logChannel = await client.channels.fetch(LOG_CHANNEL);
+    if(logChannel) logChannel.send({ embeds:[embed] });
+    // System channel
+    if(system && CHANNELS[system]){
+      const sysChannel = await client.channels.fetch(CHANNELS[system]);
+      if(sysChannel) sysChannel.send({ embeds:[embed] });
+    }
+  }catch(err){ console.log("Log error:", err); }
+}
+
+/* ---------------- SLASH COMMANDS ---------------- */
+const commands = [
+  // BOLO
+  new SlashCommandBuilder().setName("bolo-add").setDescription("Create a BOLO")
+    .addStringOption(o=>o.setName("suspect").setDescription("Suspect").setRequired(true))
+    .addStringOption(o=>o.setName("details").setDescription("Details").setRequired(true)),
+  new SlashCommandBuilder().setName("bolo-list").setDescription("List active BOLOs"),
+
+  // Warrant
+  new SlashCommandBuilder().setName("warrant").setDescription("Create a warrant")
+    .addStringOption(o=>o.setName("suspect").setDescription("Suspect").setRequired(true))
+    .addStringOption(o=>o.setName("reason").setDescription("Reason").setRequired(true)),
+
+  // Case
+  new SlashCommandBuilder().setName("case-create").setDescription("Create a case file")
+    .addStringOption(o=>o.setName("title").setDescription("Case title").setRequired(true))
+    .addStringOption(o=>o.setName("details").setDescription("Case details").setRequired(true)),
+
+  // Evidence
+  new SlashCommandBuilder().setName("evidence-add").setDescription("Add evidence")
+    .addStringOption(o=>o.setName("caseid").setDescription("Case ID").setRequired(true))
+    .addStringOption(o=>o.setName("item").setDescription("Evidence item").setRequired(true)),
+
+  // Callsign
+  new SlashCommandBuilder().setName("callsign-set").setDescription("Register callsign")
+    .addUserOption(o=>o.setName("user").setDescription("User").setRequired(true))
+    .addStringOption(o=>o.setName("callsign").setDescription("Callsign").setRequired(true)),
+
+  // Shifts
+  new SlashCommandBuilder().setName("shift-start").setDescription("Start shift"),
+  new SlashCommandBuilder().setName("shift-end").setDescription("End shift"),
+
+  // Promote
+  new SlashCommandBuilder().setName("promote").setDescription("Promote a user")
+    .addUserOption(o=>o.setName("user").setDescription("User").setRequired(true))
+    .addStringOption(o=>o.setName("rank").setDescription("New Rank").setRequired(true)),
+
+  // Infraction
+  new SlashCommandBuilder().setName("infraction").setDescription("Record an infraction")
+    .addUserOption(o=>o.setName("user").setDescription("User").setRequired(true))
+    .addStringOption(o=>o.setName("type").setDescription("Infraction Type").setRequired(true))
+    .addStringOption(o=>o.setName("details").setDescription("Details").setRequired(true)),
+
+  // Certification
+  new SlashCommandBuilder().setName("certification").setDescription("Give a certification")
+    .addUserOption(o=>o.setName("user").setDescription("User").setRequired(true))
+    .addStringOption(o=>o.setName("cert").setDescription("Certification").setRequired(true)),
+
+  // Training Request
+  new SlashCommandBuilder().setName("training-request").setDescription("Request training")
+    .addUserOption(o=>o.setName("user").setDescription("User").setRequired(true))
+    .addStringOption(o=>o.setName("training").setDescription("Training Name").setRequired(true)),
+
+  // Training Results
+  new SlashCommandBuilder().setName("training-results").setDescription("Record training results")
+    .addUserOption(o=>o.setName("user").Description("User").setRequired(true))
+    .addStringOption(o=>o.setName("training").setDescription("Training Name").setRequired(true))
+    .addStringOption(o=>o.setName("result").setDescription("Result").setRequired(true)),
+
+  // Callsign Request
+  new SlashCommandBuilder().setName("callsign-request").setDescription("Request a callsign")
+    .addUserOption(o=>o.setName("user").setDescription("User").setRequired(true))
+    .addStringOption(o=>o.setName("callsign").setDescription("Requested Callsign").setRequired(true)),
+
+  // Deployment
+  new SlashCommandBuilder().setName("deployment").setDescription("Create a deployment")
+    .addStringOption(o=>o.setName("details").setDescription("Deployment Details").setRequired(true))
+].map(c=>c.toJSON());
+
+const rest = new REST({version:'10'}).setToken(TOKEN);
+(async()=>{
+  try{
+    await rest.put(Routes.applicationGuildCommands(CLIENT_ID,GUILD_ID), {body:commands});
+    console.log("USMS SYSTEM ONLINE");
+  }catch(err){ console.log(err); }
+})();
+
+/* ---------------- BOT HANDLER ---------------- */
+client.on("interactionCreate", async interaction=>{
+  if(!interaction.isChatInputCommand()) return;
+
+  /* ---------------- EXISTING SYSTEMS ---------------- */
+  // BOLO
+  if(interaction.commandName==="bolo-add"){
+    let db = readDB(dbFiles.bolos);
+    let bolo = { id:Date.now(), suspect:interaction.options.getString("suspect"), details:interaction.options.getString("details"), agent:interaction.user.tag };
+    db.push(bolo); writeDB(dbFiles.bolos, db);
+    let embed = new EmbedBuilder().setTitle("🚨 ACTIVE BOLO").setColor("Red")
+      .addFields({name:"Suspect", value:bolo.suspect},{name:"Details", value:bolo.details},{name:"Agent", value:bolo.agent})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "bolos");
+  }
+
+  if(interaction.commandName==="bolo-list"){
+    let db = readDB(dbFiles.bolos);
+    if(db.length===0) return interaction.reply("No active BOLOs.");
+    let list = db.map(b=>`ID: ${b.id} | ${b.suspect}`).join("\n");
+    interaction.reply("Active BOLOs\n"+list);
+  }
+
+  // Warrant
+  if(interaction.commandName==="warrant"){
+    let db = readDB(dbFiles.warrants);
+    let warrant = { id:Date.now(), suspect:interaction.options.getString("suspect"), reason:interaction.options.getString("reason"), marshal:interaction.user.tag };
+    db.push(warrant); writeDB(dbFiles.warrants, db);
+    let embed = new EmbedBuilder().setTitle("📄 WARRANT ISSUED").setColor("Orange")
+      .addFields({name:"Suspect", value:warrant.suspect},{name:"Reason", value:warrant.reason},{name:"Marshal", value:warrant.marshal})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "warrants");
+  }
+
+  // Case
+  if(interaction.commandName==="case-create"){
+    let db = readDB(dbFiles.cases);
+    let caseFile = { id:Date.now(), title:interaction.options.getString("title"), details:interaction.options.getString("details"), agent:interaction.user.tag };
+    db.push(caseFile); writeDB(dbFiles.cases, db);
+    let embed = new EmbedBuilder().setTitle("📁 CASE CREATED").setColor("Blue")
+      .addFields({name:"Case ID", value:String(caseFile.id)},{name:"Title", value:caseFile.title},{name:"Agent", value:caseFile.agent})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "cases");
+  }
+
+  // Evidence
+  if(interaction.commandName==="evidence-add"){
+    let db = readDB(dbFiles.evidence);
+    let evidence = { case:interaction.options.getString("caseid"), item:interaction.options.getString("item"), agent:interaction.user.tag };
+    db.push(evidence); writeDB(dbFiles.evidence, db);
+    let embed = new EmbedBuilder().setTitle("🔒 EVIDENCE LOGGED").setColor("Purple")
+      .addFields({name:"Case ID", value:evidence.case},{name:"Item", value:evidence.item},{name:"Logged By", value:evidence.agent})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "evidence");
+  }
+
+  // Callsign
+  if(interaction.commandName==="callsign-set"){
+    let db = readDB(dbFiles.callsigns);
+    let entry = { user:interaction.options.getUser("user").id, callsign:interaction.options.getString("callsign") };
+    db.push(entry); writeDB(dbFiles.callsigns, db);
+    let embed = new EmbedBuilder().setTitle("📡 CALLSIGN REGISTERED").setColor("Green")
+      .addFields({name:"User", value:`<@${entry.user}>`},{name:"Callsign", value:entry.callsign})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "callsigns");
+  }
+
+  // Shifts
+  if(interaction.commandName==="shift-start"){
+    let db = readDB(dbFiles.shifts);
+    db.push({ user:interaction.user.id, start:Date.now() });
+    writeDB(dbFiles.shifts, db);
+    let embed = new EmbedBuilder().setTitle("🟢 SHIFT STARTED").setColor("Green")
+      .addFields({name:"User", value:`${interaction.user}`})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "shifts");
+  }
+
+  if(interaction.commandName==="shift-end"){
+    let db = readDB(dbFiles.shifts);
+    let shift = db.find(s=>s.user===interaction.user.id);
+    if(!shift) return interaction.reply("You are not on shift.");
+    let minutes = Math.floor((Date.now()-shift.start)/60000);
+    db = db.filter(s=>s.user!==interaction.user.id);
+    writeDB(dbFiles.shifts, db);
+    let embed = new EmbedBuilder().setTitle("🕒 SHIFT ENDED").setColor("Grey")
+      .addFields({name:"User", value:`${interaction.user}`},{name:"Time Worked", value:`${minutes} minutes`})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "shifts");
+  }
+
+  /* ---------------- NEW COMMANDS ---------------- */
+  if(interaction.commandName==="promote"){
+    let db = readDB(dbFiles.promote);
+    let entry = { user: interaction.options.getUser("user").id, newRank: interaction.options.getString("rank"), by: interaction.user.tag, date: Date.now() };
+    db.push(entry); writeDB(dbFiles.promote, db);
+    let embed = new EmbedBuilder().setTitle("🟢 PROMOTION").setColor("Green")
+      .addFields({name:"User", value:`<@${entry.user}>`},{name:"New Rank", value:entry.newRank},{name:"Promoted By", value:entry.by})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "promote");
+  }
+
+  if(interaction.commandName==="infraction"){
+    let db = readDB(dbFiles.infraction);
+    let entry = { user: interaction.options.getUser("user").id, type: interaction.options.getString("type"), details: interaction.options.getString("details"), by: interaction.user.tag, date: Date.now() };
+    db.push(entry); writeDB(dbFiles.infraction, db);
+    let embed = new EmbedBuilder().setTitle("⚠️ INFRACTION").setColor("Orange")
+      .addFields({name:"User", value:`<@${entry.user}>`},{name:"Type", value:entry.type},{name:"Details", value:entry.details},{name:"Issued By", value:entry.by})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "infraction");
+  }
+
+  if(interaction.commandName==="certification"){
+    let db = readDB(dbFiles.certification);
+    let entry = { user: interaction.options.getUser("user").id, cert: interaction.options.getString("cert"), by: interaction.user.tag, date: Date.now() };
+    db.push(entry); writeDB(dbFiles.certification, db);
+    let embed = new EmbedBuilder().setTitle("🏅 CERTIFICATION").setColor("Blue")
+      .addFields({name:"User", value:`<@${entry.user}>`},{name:"Certification", value:entry.cert},{name:"Issued By", value:entry.by})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "certification");
+  }
+
+  if(interaction.commandName==="training-request"){
+    let db = readDB(dbFiles.training_request);
+    let entry = { user: interaction.options.getUser("user").id, training: interaction.options.getString("training"), date: Date.now() };
+    db.push(entry); writeDB(dbFiles.training_request, db);
+    let embed = new EmbedBuilder().setTitle("📋 TRAINING REQUEST").setColor("Green")
+      .addFields({name:"User", value:`<@${entry.user}>`},{name:"Training", value:entry.training})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "training_request");
+  }
+
+  if(interaction.commandName==="training-results"){
+    let db = readDB(dbFiles.training_results);
+    let entry = { user: interaction.options.getUser("user").id, training: interaction.options.getString("training"), result: interaction.options.getString("result"), by: interaction.user.tag, date: Date.now() };
+    db.push(entry); writeDB(dbFiles.training_results, db);
+    let embed = new EmbedBuilder().setTitle("📊 TRAINING RESULTS").setColor("Blue")
+      .addFields({name:"User", value:`<@${entry.user}>`},{name:"Training", value:entry.training},{name:"Result", value:entry.result},{name:"Recorded By", value:entry.by})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "training_results");
+  }
+
+  if(interaction.commandName==="callsign-request"){
+    let db = readDB(dbFiles.callsign_request);
+    let entry = { user: interaction.options.getUser("user").id, callsign: interaction.options.getString("callsign"), date: Date.now() };
+    db.push(entry); writeDB(dbFiles.callsign_request, db);
+    let embed = new EmbedBuilder().setTitle("📡 CALLSIGN REQUEST").setColor("Green")
+      .addFields({name:"User", value:`<@${entry.user}>`},{name:"Requested Callsign", value:entry.callsign})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "callsign_request");
+  }
+
+  if(interaction.commandName==="deployment"){
+    let db = readDB(dbFiles.deployment);
+    let entry = { details: interaction.options.getString("details"), createdBy: interaction.user.tag, date: Date.now() };
+    db.push(entry); writeDB(dbFiles.deployment, db);
+    let embed = new EmbedBuilder().setTitle("🚨 DEPLOYMENT").setColor("Red")
+      .addFields({name:"Details", value:entry.details},{name:"Created By", value:entry.createdBy})
+      .setTimestamp();
+    interaction.reply({embeds:[embed]});
+    sendLog(embed, "deployment");
+  }
+
+});
+
+client.login(TOKEN); 
